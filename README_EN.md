@@ -4,7 +4,7 @@
 
 [简体中文](README.md) | **English**
 
-An agent skill for designing, auditing, revising, version-locking, and compiling fiction outlines—from initial creative spark and Story DNA down to multi-track Story Architecture, Arcs, Sequences, concrete Chapter Outlines, and on-demand Scene Blueprints. Current version: **v1.4.1**.
+An agent skill for designing, auditing, revising, version-locking, and compiling fiction outlines—from initial creative spark and Story DNA down to multi-track Story Architecture, Arcs, Sequences, concrete Chapter Outlines, and on-demand Scene Blueprints. Current version: **v1.5.1**.
 
 Core dramatic unit: `Goal → Conflict → Choice → Cost → Consequence → New State`.
 
@@ -17,6 +17,7 @@ By default, the skill plans and writes in **Simplified Chinese (`简体中文`)*
 - **Concrete, Jargon-Free Chapter Outlines & Breathing Room**: Writes L4/L5 beats using concrete human actions and tangible props instead of abstract game-theory jargon—preventing analytical prose contamination downstream—and supports **aftermath / breathing chapters** after major climaxes so long narratives maintain natural pacing.
 - **Worldbuilding Canon Integration**: Binds upstream `RULE/INST/FAC/CON/SEED/REG/CHAR` IDs and everyday vernacular slices, maps world rule loopholes via `WLOOP-NNN`, and tracks planned world-state changes separately from established canon.
 - **7-Angle Editorial Audit & Immutable Snapshots**: Audits outlines across seven editorial lenses (`S0–S3` severity) and locks verified versions with SHA-256 manifests.
+- **Anti-AI Character Naming & Non-Spoiler Titling**: Introduces six genre-specific naming quota branches, high-frequency character circuit breakers, diversified book-title archetypes (preventing clickbait summaries on serious/literary novels), and four non-spoiler chapter-naming systems decoupled from plot summaries ([naming-and-titling.md](skills/story-outline-architect/references/naming-and-titling.md)).
 - **Editorial DOCX Compendium Builder**: Ships with `build_outline_docx.py` to compile active L0–L5 layers and populated tracking ledgers into a clean, book-styled `.docx` with bold field keys and repeating wide-table headers.
 
 ## Six-Layer Architecture

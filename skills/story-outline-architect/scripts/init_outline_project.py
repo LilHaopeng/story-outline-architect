@@ -21,6 +21,7 @@ def templates(title: str, mode: str, lang: str = "简体中文") -> dict[str, st
 
 - 项目名：{title}
 - 写作语言：{lang}
+- 命名与章名体制：见 references/naming-and-titling.md（动笔前锁定题材分支 A–F 与章节命名体制）
 - 工作模式：create
 - 深度：{mode}
 - 当前最高完成层：未开始
