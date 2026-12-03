@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile an outline project (L0-L5 + active trackers) into a clean editorial DOCX."""
+"""Compile an outline project (L0-L5 + active trackers) into a clean editorial DOCX with TOC."""
 
 from __future__ import annotations
 
@@ -8,6 +8,11 @@ import json
 import math
 import re
 import sys
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -15,6 +20,11 @@ from typing import Any
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 EN_WORD_RE = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
 FIELD_RE = re.compile(r"^\s*[-*]\s+(?:\*\*)?([^：:]+?)(?:\*\*)?\s*[：:]\s*(.*?)\s*$")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
+
+
+def natural_sort_key(text: str) -> list[int | str]:
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", text)]
 
 
 def safe_root(raw: str) -> Path:
@@ -41,11 +51,22 @@ def detect_lang(text: str, requested: str = "auto") -> str:
 def extract_meta_field(path: Path, label: str) -> str:
     if not path.is_file():
         return ""
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
+    for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
         m = FIELD_RE.match(line)
         if m and m.group(1).strip() == label:
             return m.group(2).strip()
     return ""
+
+
+def first_heading_title(path: Path, fallback: str) -> str:
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    for line in text.splitlines():
+        m = HEADING_RE.match(line.strip())
+        if m:
+            cleaned = re.sub(r"\s+#+\s*$", "", m.group(2)).strip()
+            if cleaned:
+                return cleaned
+    return fallback
 
 
 def table_cells(line: str) -> list[str]:
@@ -73,6 +94,51 @@ def set_style_fonts(style: Any, ascii_font: str, east_asia_font: str, qn: Any) -
     rfonts.set(qn("w:hAnsi"), ascii_font)
     rfonts.set(qn("w:cs"), ascii_font)
     rfonts.set(qn("w:eastAsia"), east_asia_font)
+
+
+def add_bookmark(paragraph: Any, bookmark_id: int, bookmark_name: str, OxmlElement: Any, qn: Any) -> None:
+    p_el = paragraph._p
+    start = OxmlElement("w:bookmarkStart")
+    start.set(qn("w:id"), str(bookmark_id))
+    start.set(qn("w:name"), bookmark_name)
+    end = OxmlElement("w:bookmarkEnd")
+    end.set(qn("w:id"), str(bookmark_id))
+    p_el.insert(0, start)
+    p_el.append(end)
+
+
+def add_internal_hyperlink(
+    paragraph: Any,
+    anchor: str,
+    text: str,
+    color_hex: str,
+    size_pt: float,
+    bold: bool,
+    OxmlElement: Any,
+    qn: Any,
+) -> None:
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(qn("w:anchor"), anchor)
+    hyperlink.set(qn("w:history"), "1")
+    run = OxmlElement("w:r")
+    rpr = OxmlElement("w:rPr")
+    if bold:
+        rpr.append(OxmlElement("w:b"))
+    color = OxmlElement("w:color")
+    color.set(qn("w:val"), color_hex)
+    rpr.append(color)
+    sz = OxmlElement("w:sz")
+    sz.set(qn("w:val"), str(int(size_pt * 2)))
+    rpr.append(sz)
+    szcs = OxmlElement("w:szCs")
+    szcs.set(qn("w:val"), str(int(size_pt * 2)))
+    rpr.append(szcs)
+    run.append(rpr)
+    t_el = OxmlElement("w:t")
+    t_el.text = text
+    run.append(t_el)
+    hyperlink.append(run)
+    paragraph._p.append(hyperlink)
 
 
 def add_inline_runs(paragraph: Any, text: str) -> None:
@@ -105,10 +171,12 @@ def render_markdown_into_doc(
     Pt: Any,
     WD_TABLE_ALIGNMENT: Any,
     WD_CELL_VERTICAL_ALIGNMENT: Any,
+    first_heading_bookmark: tuple[int, str] | None = None,
 ) -> int:
     lines = md_text.splitlines()
     i = 0
     blocks_added = 0
+    bookmark_attached = False
     while i < len(lines):
         raw = lines[i]
         s = raw.strip()
@@ -132,12 +200,15 @@ def render_markdown_into_doc(
                 blocks_added += 1
             i += 1
             continue
-        h_match = re.match(r"^(#{1,6})\s+(.+)$", s)
+        h_match = HEADING_RE.match(s)
         if h_match:
             lvl = min(4, max(1, len(h_match.group(1)) + base_heading_offset))
             h_text = re.sub(r"\s+#+\s*$", "", h_match.group(2)).strip()
             hp = doc.add_paragraph(style=f"Heading {lvl}")
             add_inline_runs(hp, h_text)
+            if first_heading_bookmark and not bookmark_attached:
+                add_bookmark(hp, first_heading_bookmark[0], first_heading_bookmark[1], OxmlElement, qn)
+                bookmark_attached = True
             blocks_added += 1
             i += 1
             continue
@@ -151,7 +222,6 @@ def render_markdown_into_doc(
                     row.extend([""] * (len(header) - len(row)))
                 rows.append(row[: len(header)])
                 i += 1
-            # Skip empty shell tables that have only the header row
             if len(rows) == 1:
                 continue
             tbl = doc.add_table(rows=len(rows), cols=len(header))
@@ -232,6 +302,15 @@ def render_markdown_into_doc(
     return blocks_added
 
 
+def sorted_glob(folder: Path, pattern: str) -> list[Path]:
+    if not folder.is_dir():
+        return []
+    return sorted(
+        (p for p in folder.glob(pattern) if p.is_file()),
+        key=lambda p: natural_sort_key(p.name),
+    )
+
+
 def build_outline_docx(
     root: Path,
     out: Path,
@@ -270,14 +349,27 @@ def build_outline_docx(
         locked_ver if locked_ver and locked_ver != "无" else f"draft-{date.today().strftime('%Y%m%d')}"
     )
 
+    scene_dir = outline_dir / "场景"
+    scene_paths = sorted(
+        {
+            p
+            for pat in ("CH-*_SC-*.md", "CH-*-SC-*.md", "CH-*.md")
+            for p in (scene_dir.glob(pat) if scene_dir.is_dir() else [])
+            if p.is_file()
+        },
+        key=lambda p: natural_sort_key(p.name),
+    )
+
     sections_to_include: list[tuple[str, str, list[Path], int]] = [
         ("故事基因（L0 Story DNA）", "Story DNA (L0)", [dna_file], 1),
         ("世界观接口引用", "World Reference", [outline_dir / "世界观引用.md"], 1),
+        ("全书鸟瞰大纲", "Master Overview", [outline_dir / "大纲.md"], 1),
         ("故事架构（L1 Architecture）", "Story Architecture (L1)", [outline_dir / "01_故事架构.md"], 1),
-        ("故事弧（L2 Arcs）", "Story Arcs (L2)", sorted((outline_dir / "故事弧").glob("ARC-*.md")) if (outline_dir / "故事弧").is_dir() else [], 1),
-        ("剧情段（L3 Sequences）", "Sequences (L3)", sorted((outline_dir / "剧情段").glob("SEQ-*.md")) if (outline_dir / "剧情段").is_dir() else [], 1),
-        ("章节细纲（L4 Chapters）", "Chapter Outlines (L4)", sorted(outline_dir.glob("细纲_第*.md")), 0),
-        ("场景蓝图（L5 Scenes）", "Scene Blueprints (L5)", sorted((outline_dir / "场景").glob("CH-*.md")) if (outline_dir / "场景").is_dir() else [], 1),
+        ("分卷总纲", "Volume Outlines", sorted_glob(outline_dir, "卷纲_第*卷.md"), 1),
+        ("故事弧（L2 Arcs）", "Story Arcs (L2)", sorted_glob(outline_dir / "故事弧", "ARC-*.md"), 1),
+        ("剧情段（L3 Sequences）", "Sequences (L3)", sorted_glob(outline_dir / "剧情段", "SEQ-*.md"), 1),
+        ("章节细纲（L4 Chapters）", "Chapter Outlines (L4)", sorted_glob(outline_dir, "细纲_第*.md"), 0),
+        ("场景蓝图（L5 Scenes）", "Scene Blueprints (L5)", scene_paths, 1),
     ]
     tracker_files = [
         tracker_dir / name
@@ -289,6 +381,7 @@ def build_outline_docx(
             "信息与反转.md",
             "未闭环.md",
             "压力曲线.md",
+            "时间线.md",
             "角色状态.md",
             "大纲变更.md",
         )
@@ -297,11 +390,16 @@ def build_outline_docx(
     if tracker_files:
         sections_to_include.append(("追踪与连续性台账", "Continuity & Tracking Ledgers", tracker_files, 1))
 
+    active_sections: list[tuple[str, str, list[Path], int]] = []
+    for zh_h, en_h, paths, offset in sections_to_include:
+        existing = [p for p in paths if p.is_file()]
+        if existing:
+            active_sections.append((zh_h, en_h, existing, offset))
+
     sample_texts = [
-        p.read_text(encoding="utf-8-sig")
-        for _, _, paths, _ in sections_to_include
+        p.read_text(encoding="utf-8-sig", errors="replace")
+        for _, _, paths, _ in active_sections
         for p in paths
-        if p.is_file()
     ]
     if not sample_texts:
         raise ValueError(f"No valid outline Markdown files found under {outline_dir}")
@@ -364,7 +462,11 @@ def build_outline_docx(
     ftr = sec.footer.paragraphs[0]
     ftr.alignment = WD_ALIGN_PARAGRAPH.CENTER
     fr = ftr.add_run()
-    for tag, attr, val in (("fldChar", "fldCharType", "begin"), ("instrText", None, "PAGE"), ("fldChar", "fldCharType", "end")):
+    for tag, attr, val in (
+        ("fldChar", "fldCharType", "begin"),
+        ("instrText", None, "PAGE"),
+        ("fldChar", "fldCharType", "end"),
+    ):
         el = OxmlElement("w:" + tag)
         if attr:
             el.set(qn("w:" + attr), val)
@@ -391,20 +493,63 @@ def build_outline_docx(
     csr.font.size = Pt(12)
     csr.font.color.rgb = RGBColor(0x5C, 0x67, 0x7D)
 
+    # Pre-build Table of Contents / Outline Navigation with deterministic bookmarks
+    toc_heading = doc.add_paragraph(style="Heading 1")
+    toc_heading.paragraph_format.page_break_before = True
+    toc_heading.add_run("目录" if resolved_lang == "zh" else "Table of Contents")
+
+    bookmark_seq = 1
+    section_bookmarks: list[tuple[int, str, list[tuple[Path, int, str, str]]]] = []
+    toc_entries = 0
+    for idx, (zh_heading, en_heading, existing, _) in enumerate(active_sections, 1):
+        sec_title = zh_heading if resolved_lang == "zh" else en_heading
+        sec_bm_id = bookmark_seq
+        sec_bm_name = f"outline_sec_{idx}"
+        bookmark_seq += 1
+
+        tp = doc.add_paragraph(style="Outline Body")
+        tp.paragraph_format.space_before = Pt(4)
+        tp.paragraph_format.space_after = Pt(2)
+        add_internal_hyperlink(
+            tp, sec_bm_name, f"{idx}. {sec_title}", "1B263B", 11.0, True, OxmlElement, qn
+        )
+        toc_entries += 1
+
+        file_bms: list[tuple[Path, int, str, str]] = []
+        show_children = len(existing) > 1 or zh_heading.startswith(
+            ("故事弧", "剧情段", "章节细纲", "场景蓝图", "分卷总纲", "追踪与连续性台账")
+        )
+        for f_idx, p in enumerate(existing, 1):
+            item_title = first_heading_title(p, p.stem)
+            item_bm_id = bookmark_seq
+            item_bm_name = f"outline_item_{idx}_{f_idx}"
+            bookmark_seq += 1
+            file_bms.append((p, item_bm_id, item_bm_name, item_title))
+            if show_children:
+                cp = doc.add_paragraph(style="Outline Body")
+                cp.paragraph_format.left_indent = Pt(18)
+                cp.paragraph_format.space_before = Pt(0)
+                cp.paragraph_format.space_after = Pt(1.5)
+                add_internal_hyperlink(
+                    cp, item_bm_name, f"· {item_title}", "2B4C7E", 10.0, False, OxmlElement, qn
+                )
+                toc_entries += 1
+        section_bookmarks.append((sec_bm_id, sec_bm_name, file_bms))
+
     included_files: list[str] = []
     total_blocks = 0
-    for zh_heading, en_heading, paths, offset in sections_to_include:
-        existing = [p for p in paths if p.is_file()]
-        if not existing:
-            continue
+    for (zh_heading, en_heading, _, offset), (sec_bm_id, sec_bm_name, file_bms) in zip(
+        active_sections, section_bookmarks
+    ):
         sec_h = doc.add_paragraph(style="Heading 1")
         sec_h.paragraph_format.page_break_before = True
         sec_h.add_run(zh_heading if resolved_lang == "zh" else en_heading)
-        for p in existing:
+        add_bookmark(sec_h, sec_bm_id, sec_bm_name, OxmlElement, qn)
+        for p, item_bm_id, item_bm_name, _ in file_bms:
             included_files.append(p.relative_to(root).as_posix())
             total_blocks += render_markdown_into_doc(
                 doc,
-                p.read_text(encoding="utf-8-sig"),
+                p.read_text(encoding="utf-8-sig", errors="replace"),
                 offset,
                 usable_width,
                 OxmlElement,
@@ -412,6 +557,7 @@ def build_outline_docx(
                 Pt,
                 WD_TABLE_ALIGNMENT,
                 WD_CELL_VERTICAL_ALIGNMENT,
+                first_heading_bookmark=(item_bm_id, item_bm_name),
             )
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -424,6 +570,7 @@ def build_outline_docx(
         "title": inferred_title,
         "version": ver,
         "language": resolved_lang,
+        "toc_entries": toc_entries,
         "included_files": len(included_files),
         "rendered_blocks": total_blocks,
     }
@@ -431,7 +578,7 @@ def build_outline_docx(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="将项目当前有效大纲（L0-L5 及启用台账）汇编为书籍级排版的 DOCX。"
+        description="将项目当前有效大纲（L0-L5 及启用台账）汇编为带目录与书籍级排版的 DOCX。"
     )
     parser.add_argument("--root", required=True, help="Fiction project root")
     parser.add_argument("--out", required=True, type=Path, help="Output .docx path")

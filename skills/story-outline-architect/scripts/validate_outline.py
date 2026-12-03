@@ -9,6 +9,12 @@ on story decisions rather than bookkeeping errors.
 from __future__ import annotations
 
 import argparse
+import sys
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -20,13 +26,24 @@ SCOPE_ORDER = {"dna": 0, "architecture": 1, "arc": 2, "sequence": 3, "chapter": 
 FIELD_RE = re.compile(
     r"^\s*[-*]\s+(?:\*\*)?([^：:]+?)(?:\*\*)?\s*[：:]\s*(.*?)\s*$"
 )
-ID_RE = re.compile(r"\b(?:ARC|SEQ|EVT|CH|F|T|LOOP|S|CR)-\d{3}\b", re.IGNORECASE)
-WORLD_ID_RE = re.compile(r"(?<![A-Za-z0-9_])(?:RULE|INST|FAC|CON|SEED|WS|REG|CHAR|WLOOP)-\d{3}(?![A-Za-z0-9_-])", re.IGNORECASE)
-WORLD_SOURCE_ID = r"(?:RULE|INST|FAC|CON|SEED|WS|REG|CHAR|LOOP)-\d{3}"
+WORLD_ID_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:RULE|INST|FAC|HIST|CON|SEED|WS|REG|CHAR|WLOOP)-\d{3}(?![A-Za-z0-9_-])",
+    re.IGNORECASE,
+)
+WORLD_SOURCE_ID = r"(?:RULE|INST|FAC|HIST|CON|SEED|WS|REG|CHAR|LOOP)-\d{3}"
 WORLD_DEFINITION_RES = (
-    re.compile(rf"^ {{0,3}}#{{1,6}}[ \t]+(?:\*\*|`)?({WORLD_SOURCE_ID})(?![\w-])(?:\*\*|`)?(?:[ \t：:]|$)", re.IGNORECASE),
-    re.compile(rf"^\s*(?:[-+*]|\d+[.)])[ \t]+(?:\*\*|`)?({WORLD_SOURCE_ID})(?![\w-])(?:\*\*|`)?[ \t]*[：:]", re.IGNORECASE),
-    re.compile(rf"^\s*\|[ \t]*(?:\*\*|`)?({WORLD_SOURCE_ID})(?:\*\*|`)?[ \t]*\|", re.IGNORECASE),
+    re.compile(
+        rf"^ {{0,3}}#{{1,6}}[ \t]+(?:\*\*|`)?({WORLD_SOURCE_ID})(?![\w-])(?:\*\*|`)?(?:[ \t：:]|$)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"^\s*(?:[-+*]|\d+[.)])[ \t]+(?:\*\*|`)?({WORLD_SOURCE_ID})(?![\w-])(?:\*\*|`)?[ \t]*[：:]",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"^\s*\|[ \t]*(?:\*\*|`)?({WORLD_SOURCE_ID})(?:\*\*|`)?[ \t]*\|",
+        re.IGNORECASE,
+    ),
 )
 BARE_LOOP_RE = re.compile(r"(?<![A-Za-z0-9_])LOOP-\d{3}(?![A-Za-z0-9_-])", re.IGNORECASE)
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -36,9 +53,22 @@ CHAPTER_EQUIVALENTS = (
     ("后果与状态变化", ("后果", "状态变化")),
 )
 PLACEHOLDER_RE = re.compile(
-    r"\[(?:待确认|待补充)\]|\b(?:TODO|TBD)\b|\{[^{}\n]{0,80}\}", re.IGNORECASE
+    r"\[(?:待确认|待补充|待填|待试写确认后填入)[^\]\n]*\]|\b(?:TODO|TBD)\b|\{[^{}\n]{0,80}\}",
+    re.IGNORECASE,
 )
 GENERATION_FIELDS = ("创作初衷", "期待场面", "核心追读问题", "主导驱动力")
+EXCLUDED_WORLD_DIRS = {
+    "阅读版",
+    "研究",
+    "模拟",
+    "版本",
+    "备份",
+    "backup",
+    "backups",
+    "__pycache__",
+}
+EXCLUDED_WORLD_DEF_FILES = {"15_大纲接口.md"}
+BREATHING_KEYWORDS = ("余波", "留白", "日常", "过渡", "缓冲", "休整")
 
 
 @dataclass
@@ -47,6 +77,10 @@ class Issue:
     code: str
     path: str
     message: str
+
+
+def natural_sort_key(text: str) -> list[int | str]:
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", text)]
 
 
 def safe_root(raw: str) -> Path:
@@ -58,11 +92,7 @@ def safe_root(raw: str) -> Path:
 
 def read_text(path: Path, issues: list[Issue], root: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError:
-        issues.append(
-            Issue("error", "encoding", relative(path, root), "文件不是有效 UTF-8。")
-        )
+        return path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError as exc:
         issues.append(
             Issue("error", "read_error", relative(path, root), f"无法读取：{exc}")
@@ -81,9 +111,32 @@ def normalize_label(label: str) -> str:
     return re.sub(r"[\s*`_]+", "", label).lower()
 
 
+def canonical_lines(text: str) -> Iterable[tuple[int, str]]:
+    """Ignore illustrative fenced code and HTML comments, retaining source line numbers."""
+    text = re.sub(
+        r"<!--.*?-->",
+        lambda m: "".join("\n" if c == "\n" else " " for c in m.group()),
+        text,
+        flags=re.DOTALL,
+    )
+    fence_char = ""
+    fence_size = 0
+    for number, line in enumerate(text.splitlines(), 1):
+        fence = FENCE_RE.match(line)
+        if fence:
+            marker, tail = fence.groups()
+            if not fence_char:
+                fence_char, fence_size = marker[0], len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_size and not tail.strip():
+                fence_char, fence_size = "", 0
+            continue
+        if not fence_char:
+            yield number, line
+
+
 def fields(text: str) -> dict[str, str]:
     found: dict[str, str] = {}
-    for line in text.splitlines():
+    for _, line in canonical_lines(text):
         match = FIELD_RE.match(line)
         if match:
             found[normalize_label(match.group(1))] = match.group(2).strip()
@@ -113,40 +166,50 @@ def add_missing_fields(
     return found
 
 
+def is_breathing_chapter(data: dict[str, str]) -> bool:
+    for key, val in data.items():
+        if key.startswith(("章节节奏", "节奏定位")):
+            if any(tok in val for tok in BREATHING_KEYWORDS):
+                return True
+    return False
+
+
 def check_chapter_equivalents(
-    path: Path, data: dict[str, str], issues: list[Issue], root: Path, level: str,
+    path: Path,
+    data: dict[str, str],
+    issues: list[Issue],
+    root: Path,
+    level: str,
+    breathing: bool = False,
 ) -> None:
     for combined, separate in CHAPTER_EQUIVALENTS:
         if data.get(normalize_label(combined), "").strip():
             continue
         if all(data.get(normalize_label(label), "").strip() for label in separate):
             continue
-        issues.append(Issue(
-            level, "missing_equivalent_fields", relative(path, root),
-            f"填写非空的「{combined}」，或分别填写「{'」「'.join(separate)}」。",
-        ))
-
-
-def canonical_lines(text: str) -> Iterable[tuple[int, str]]:
-    """Ignore illustrative fenced code and comments, retaining source line numbers."""
-    text = re.sub(r"<!--.*?-->", lambda m: "".join("\n" if c == "\n" else " " for c in m.group()), text, flags=re.DOTALL)
-    fence_char = ""
-    fence_size = 0
-    for number, line in enumerate(text.splitlines(), 1):
-        fence = FENCE_RE.match(line)
-        if fence:
-            marker, tail = fence.groups()
-            if not fence_char:
-                fence_char, fence_size = marker[0], len(marker)
-            elif marker[0] == fence_char and len(marker) >= fence_size and not tail.strip():
-                fence_char, fence_size = "", 0
+        if breathing and combined == "决策与代价":
+            issues.append(
+                Issue(
+                    "info",
+                    "breathing_chapter_soft_cost",
+                    relative(path, root),
+                    "余波留白/日常章未强制填写「决策与代价」，已按留白呼吸规则放行。",
+                )
+            )
             continue
-        if not fence_char:
-            yield number, line
+        issues.append(
+            Issue(
+                level,
+                "missing_equivalent_fields",
+                relative(path, root),
+                f"填写非空的「{combined}」，或分别填写「{'」「'.join(separate)}」。",
+            )
+        )
 
 
-def defined_world_ids(text: str) -> set[str]:
-    """An ID leads a heading, a colon-delimited list definition, or a table cell."""
+def defined_world_ids(path: Path, text: str) -> set[str]:
+    """An ID leads a heading (#..######), a colon-delimited list definition, or a table cell."""
+    _ = path
     result: set[str] = set()
     for _, line in canonical_lines(text):
         for pattern in WORLD_DEFINITION_RES:
@@ -157,28 +220,48 @@ def defined_world_ids(text: str) -> set[str]:
     return result
 
 
+def discover_scene_files(scene_dir: Path) -> list[Path]:
+    if not scene_dir.is_dir():
+        return []
+    matched = set(scene_dir.glob("CH-*_SC-*.md")) | set(scene_dir.glob("CH-*-SC-*.md"))
+    return sorted(
+        (p for p in matched if p.is_file()),
+        key=lambda p: natural_sort_key(p.name),
+    )
+
+
 def outline_files_for_scope(root: Path, scope: str) -> list[Path]:
     outline = root / "大纲"
-    files = [outline / "世界观引用.md", outline / "00_故事DNA.md"]
+    files: list[Path] = [outline / "世界观引用.md", outline / "00_故事DNA.md"]
     if SCOPE_ORDER[scope] >= SCOPE_ORDER["architecture"]:
         files.append(outline / "01_故事架构.md")
     for layer, folder, pattern in (
         ("arc", outline / "故事弧", "ARC-*.md"),
         ("sequence", outline / "剧情段", "SEQ-*.md"),
         ("chapter", outline, "细纲_第*.md"),
-        ("chapter", outline / "场景", "CH-*-SC-*.md"),
     ):
-        if SCOPE_ORDER[scope] >= SCOPE_ORDER[layer]:
-            files.extend(sorted(folder.glob(pattern)))
+        if SCOPE_ORDER[scope] >= SCOPE_ORDER[layer] and folder.is_dir():
+            files.extend(
+                sorted(
+                    (p for p in folder.glob(pattern) if p.is_file()),
+                    key=lambda p: natural_sort_key(p.name),
+                )
+            )
+    if SCOPE_ORDER[scope] >= SCOPE_ORDER["chapter"]:
+        files.extend(discover_scene_files(outline / "场景"))
     return [path for path in files if path.is_file()]
 
 
 def check_world_references(
-    root: Path, scope: str, strict: bool, world_files: list[Path], issues: list[Issue],
+    root: Path,
+    scope: str,
+    strict: bool,
+    world_def_files: list[Path],
+    issues: list[Issue],
 ) -> None:
     known: set[str] = set()
-    for path in world_files:
-        known.update(defined_world_ids(read_text(path, issues, root)))
+    for path in world_def_files:
+        known.update(defined_world_ids(path, read_text(path, issues, root)))
     level = "error" if strict else "warning"
     for path in outline_files_for_scope(root, scope):
         text = read_text(path, issues, root)
@@ -192,13 +275,25 @@ def check_world_references(
                     sections.pop()
                 title = normalize_label(heading.group(2))
                 inherited = sections[-1][1] if sections else False
-                sections.append((depth, inherited or any(
-                    token in title for token in ("世界观", "世界规则", "规则漏洞", "套利路径", "worldref")
-                )))
+                sections.append(
+                    (
+                        depth,
+                        inherited
+                        or any(
+                            token in title
+                            for token in ("世界观", "世界规则", "规则漏洞", "套利路径", "worldref")
+                        ),
+                    )
+                )
             field = FIELD_RE.match(line)
             label = normalize_label(field.group(1)) if field else ""
-            world_context = path.name == "世界观引用.md" or bool(sections and sections[-1][1]) or any(
-                token in label for token in ("世界观", "世界规则", "规则漏洞", "套利路径", "worldref")
+            world_context = (
+                path.name == "世界观引用.md"
+                or bool(sections and sections[-1][1])
+                or any(
+                    token in label
+                    for token in ("世界观", "世界规则", "规则漏洞", "套利路径", "worldref")
+                )
             )
             if world_context:
                 for match in BARE_LOOP_RE.finditer(line):
@@ -206,20 +301,28 @@ def check_world_references(
                     key = ("bare_world_loop", object_id)
                     if key not in reported:
                         reported.add(key)
-                        issues.append(Issue(
-                            level, key[0], relative(path, root),
-                            f"第 {line_number} 行的世界观漏洞引用 {object_id} 应写为 W{object_id}；裸 LOOP 仅用于故事义务。",
-                        ))
+                        issues.append(
+                            Issue(
+                                level,
+                                key[0],
+                                relative(path, root),
+                                f"第 {line_number} 行的世界观漏洞引用 {object_id} 应写为 W{object_id}；裸 LOOP 仅用于故事义务。",
+                            )
+                        )
             for match in WORLD_ID_RE.finditer(line):
                 object_id = match.group().upper()
                 source_id = object_id[1:] if object_id.startswith("WLOOP-") else object_id
                 key = ("invalid_world_reference", object_id)
                 if source_id not in known and key not in reported:
                     reported.add(key)
-                    issues.append(Issue(
-                        level, key[0], relative(path, root),
-                        f"第 {line_number} 行的世界观引用未找到定义：{object_id}（源 ID：{source_id}）。",
-                    ))
+                    issues.append(
+                        Issue(
+                            level,
+                            key[0],
+                            relative(path, root),
+                            f"第 {line_number} 行的世界观引用未找到定义：{object_id}（源 ID：{source_id}）。",
+                        )
+                    )
 
 
 def file_id(path: Path, data: dict[str, str], prefix: str) -> str | None:
@@ -240,8 +343,8 @@ def field_ref(data: dict[str, str], label: str, prefix: str) -> str | None:
 def discover_scope(root: Path) -> str:
     outline = root / "大纲"
     chapters = list(outline.glob("细纲_第*.md")) if outline.exists() else []
-    sequences = list((outline / "剧情段").glob("SEQ-*.md")) if outline.exists() else []
-    arcs = list((outline / "故事弧").glob("ARC-*.md")) if outline.exists() else []
+    sequences = list((outline / "剧情段").glob("SEQ-*.md")) if (outline / "剧情段").exists() else []
+    arcs = list((outline / "故事弧").glob("ARC-*.md")) if (outline / "故事弧").exists() else []
     if chapters:
         return "chapter"
     if sequences:
@@ -251,6 +354,20 @@ def discover_scope(root: Path) -> str:
     if (outline / "01_故事架构.md").exists():
         return "architecture"
     return "dna"
+
+
+def detect_mode(root: Path, requested: str) -> str:
+    if requested != "auto":
+        return requested
+    status_path = root / "大纲" / "工作状态.md"
+    if status_path.is_file():
+        data = fields(status_path.read_text(encoding="utf-8-sig", errors="replace"))
+        for key in ("深度", "模式"):
+            val = data.get(normalize_label(key), "").strip().lower()
+            token = val.split()[0] if val else ""
+            if token in {"compact", "standard", "deep"}:
+                return token
+    return "standard"
 
 
 def source_files_for_scope(root: Path, scope: str) -> list[Path]:
@@ -272,7 +389,11 @@ def source_files_for_scope(root: Path, scope: str) -> list[Path]:
 
 
 def validate(
-    root: Path, scope: str, strict: bool, generation_checks: bool = False
+    root: Path,
+    scope: str,
+    strict: bool,
+    generation_checks: bool = False,
+    mode: str = "standard",
 ) -> tuple[list[Issue], dict[str, int | str]]:
     issues: list[Issue] = []
     outline = root / "大纲"
@@ -280,12 +401,30 @@ def validate(
     architecture_path = outline / "01_故事架构.md"
     world_reference_path = outline / "世界观引用.md"
     world_dir = root / "设定" / "世界观"
-    local_world_files = sorted(
-        path for path in world_dir.rglob("*.md")
-        if not any(part.startswith(".") or part in {"版本", "备份", "backup", "backups", "__pycache__"}
-                   for part in path.relative_to(world_dir).parts[:-1])
-    ) if world_dir.exists() else []
-    world_input_exists = bool(local_world_files)
+    all_world_files = (
+        sorted(
+            (
+                path
+                for path in world_dir.rglob("*.md")
+                if not any(
+                    part.startswith(".") or part in {"版本", "备份", "backup", "backups", "__pycache__"}
+                    for part in path.relative_to(world_dir).parts[:-1]
+                )
+            ),
+            key=lambda p: natural_sort_key(p.relative_to(world_dir).as_posix()),
+        )
+        if world_dir.exists()
+        else []
+    )
+    world_def_files = [
+        path
+        for path in all_world_files
+        if path.name not in EXCLUDED_WORLD_DEF_FILES
+        and not any(
+            part in EXCLUDED_WORLD_DIRS for part in path.relative_to(world_dir).parts[:-1]
+        )
+    ]
+    world_input_exists = bool(all_world_files)
 
     if world_input_exists and not world_reference_path.exists():
         issues.append(
@@ -327,7 +466,9 @@ def validate(
                 current_tokens = interface_data.get(normalize_label("世界观版本"), "").split()
                 current_version = current_tokens[0] if current_tokens else ""
                 pinned_value = world_reference_data.get(normalize_label("世界观版本/状态"), "")
-                pinned_tokens = pinned_value.split("/", 1)[0].strip().split() if pinned_value else []
+                pinned_tokens = (
+                    pinned_value.split("/", 1)[0].strip().split() if pinned_value else []
+                )
                 pinned_version = pinned_tokens[0] if pinned_tokens else ""
                 if current_version and pinned_version and current_version != pinned_version:
                     issues.append(
@@ -339,7 +480,7 @@ def validate(
                         )
                     )
 
-    check_world_references(root, scope, strict, local_world_files, issues)
+    check_world_references(root, scope, strict, world_def_files, issues)
 
     if not dna_path.exists():
         issues.append(Issue("error", "missing_file", "大纲/00_故事DNA.md", "缺少 L0 Story DNA。"))
@@ -370,14 +511,18 @@ def validate(
                 if key not in dna_data:
                     issues.append(
                         Issue(
-                            "warning", "missing_generation_field", relative(dna_path, root),
+                            "warning",
+                            "missing_generation_field",
+                            relative(dna_path, root),
                             f"可补充体验字段：{label}；旧项目不要求迁移。",
                         )
                     )
                 elif not dna_data[key]:
                     issues.append(
                         Issue(
-                            "warning", "empty_generation_field", relative(dna_path, root),
+                            "warning",
+                            "empty_generation_field",
+                            relative(dna_path, root),
                             f"体验字段为空：{label}；内容与效果需人工审查。",
                         )
                     )
@@ -413,13 +558,40 @@ def validate(
                         )
                     )
 
-    arc_files = sorted((outline / "故事弧").glob("ARC-*.md")) if SCOPE_ORDER[scope] >= SCOPE_ORDER["arc"] else []
-    sequence_files = sorted((outline / "剧情段").glob("SEQ-*.md")) if SCOPE_ORDER[scope] >= SCOPE_ORDER["sequence"] else []
-    chapter_files = sorted(outline.glob("细纲_第*.md")) if SCOPE_ORDER[scope] >= SCOPE_ORDER["chapter"] else []
+    arc_files = (
+        sorted(
+            (outline / "故事弧").glob("ARC-*.md"),
+            key=lambda p: natural_sort_key(p.name),
+        )
+        if SCOPE_ORDER[scope] >= SCOPE_ORDER["arc"] and (outline / "故事弧").is_dir()
+        else []
+    )
+    sequence_files = (
+        sorted(
+            (outline / "剧情段").glob("SEQ-*.md"),
+            key=lambda p: natural_sort_key(p.name),
+        )
+        if SCOPE_ORDER[scope] >= SCOPE_ORDER["sequence"] and (outline / "剧情段").is_dir()
+        else []
+    )
+    chapter_files = (
+        sorted(
+            outline.glob("细纲_第*.md"),
+            key=lambda p: natural_sort_key(p.name),
+        )
+        if SCOPE_ORDER[scope] >= SCOPE_ORDER["chapter"] and outline.is_dir()
+        else []
+    )
+    scene_files = (
+        discover_scene_files(outline / "场景")
+        if SCOPE_ORDER[scope] >= SCOPE_ORDER["chapter"]
+        else []
+    )
 
+    is_compact = mode == "compact"
     if SCOPE_ORDER[scope] >= SCOPE_ORDER["arc"] and not arc_files:
         issues.append(Issue("error", "missing_layer", "大纲/故事弧", "目标范围要求至少一个 ARC 文件。"))
-    if SCOPE_ORDER[scope] >= SCOPE_ORDER["sequence"] and not sequence_files:
+    if SCOPE_ORDER[scope] >= SCOPE_ORDER["sequence"] and not is_compact and not sequence_files:
         issues.append(Issue("error", "missing_layer", "大纲/剧情段", "目标范围要求至少一个 SEQ 文件。"))
     if SCOPE_ORDER[scope] >= SCOPE_ORDER["chapter"] and not chapter_files:
         issues.append(Issue("error", "missing_layer", "大纲", "目标范围要求至少一个章纲文件。"))
@@ -456,11 +628,15 @@ def validate(
             continue
         arc_ids.add(object_id)
         if object_id in seen:
-            issues.append(Issue("error", "duplicate_id", relative(path, root), f"ID {object_id} 已在 {seen[object_id]} 使用。"))
+            issues.append(
+                Issue("error", "duplicate_id", relative(path, root), f"ID {object_id} 已在 {seen[object_id]} 使用。")
+            )
         else:
             seen[object_id] = relative(path, root)
         if object_id not in path.stem.upper():
-            issues.append(Issue("error", "id_filename_mismatch", relative(path, root), f"文件名与 ID {object_id} 不一致。"))
+            issues.append(
+                Issue("error", "id_filename_mismatch", relative(path, root), f"文件名与 ID {object_id} 不一致。")
+            )
 
     hierarchy_level = "error" if strict else "warning"
     for path in sequence_files:
@@ -492,40 +668,62 @@ def validate(
             continue
         sequence_ids.add(object_id)
         if object_id in seen:
-            issues.append(Issue("error", "duplicate_id", relative(path, root), f"ID {object_id} 已在 {seen[object_id]} 使用。"))
+            issues.append(
+                Issue("error", "duplicate_id", relative(path, root), f"ID {object_id} 已在 {seen[object_id]} 使用。")
+            )
         else:
             seen[object_id] = relative(path, root)
         if object_id not in path.stem.upper():
-            issues.append(Issue("error", "id_filename_mismatch", relative(path, root), f"文件名与 ID {object_id} 不一致。"))
+            issues.append(
+                Issue("error", "id_filename_mismatch", relative(path, root), f"文件名与 ID {object_id} 不一致。")
+            )
         parent = field_ref(data, "所属故事弧", "ARC")
         if not parent or parent not in arc_ids:
-            issues.append(Issue(hierarchy_level, "invalid_parent", relative(path, root), f"所属故事弧无效：{parent or '未填写'}。"))
+            issues.append(
+                Issue(hierarchy_level, "invalid_parent", relative(path, root), f"所属故事弧无效：{parent or '未填写'}。")
+            )
 
     chapter_numbers: dict[str, str] = {}
     for path in chapter_files:
         text = read_text(path, issues, root)
+        raw_data = fields(text)
+        breathing = is_breathing_chapter(raw_data)
+        required_chapter_fields = [
+            "ID",
+            "所属故事弧",
+            "核心事件",
+            "章节功能",
+            "POV",
+            "进入状态",
+            "人物目标",
+            "新信息",
+            "章尾问题",
+        ]
+        if not is_compact:
+            required_chapter_fields.insert(2, "所属剧情段")
+        if not breathing:
+            required_chapter_fields.extend(("未闭环", "伏笔回收/新增"))
+        else:
+            for soft_key in ("未闭环", "伏笔回收/新增"):
+                if not raw_data.get(normalize_label(soft_key), "").strip():
+                    issues.append(
+                        Issue(
+                            "info",
+                            "breathing_chapter_optional",
+                            relative(path, root),
+                            f"余波留白/日常章未强制要求「{soft_key}」，已放行。",
+                        )
+                    )
+
         data = add_missing_fields(
             path,
             text,
-            (
-                "ID",
-                "所属故事弧",
-                "所属剧情段",
-                "核心事件",
-                "章节功能",
-                "POV",
-                "进入状态",
-                "人物目标",
-                "新信息",
-                "未闭环",
-                "伏笔回收/新增",
-                "章尾问题",
-            ),
+            required_chapter_fields,
             issues,
             root,
             level=hierarchy_level,
         )
-        check_chapter_equivalents(path, data, issues, root, hierarchy_level)
+        check_chapter_equivalents(path, data, issues, root, hierarchy_level, breathing=breathing)
         add_missing_fields(
             path,
             text,
@@ -537,7 +735,9 @@ def validate(
         object_id = file_id(path, data, "CH")
         if object_id:
             if object_id in seen:
-                issues.append(Issue("error", "duplicate_id", relative(path, root), f"ID {object_id} 已在 {seen[object_id]} 使用。"))
+                issues.append(
+                    Issue("error", "duplicate_id", relative(path, root), f"ID {object_id} 已在 {seen[object_id]} 使用。")
+                )
             else:
                 seen[object_id] = relative(path, root)
         else:
@@ -545,14 +745,25 @@ def validate(
         arc_parent = field_ref(data, "所属故事弧", "ARC")
         seq_parent = field_ref(data, "所属剧情段", "SEQ")
         if not arc_parent or arc_parent not in arc_ids:
-            issues.append(Issue(hierarchy_level, "invalid_parent", relative(path, root), f"所属故事弧无效：{arc_parent or '未填写'}。"))
-        if not seq_parent or seq_parent not in sequence_ids:
-            issues.append(Issue(hierarchy_level, "invalid_parent", relative(path, root), f"所属剧情段无效：{seq_parent or '未填写'}。"))
+            issues.append(
+                Issue(hierarchy_level, "invalid_parent", relative(path, root), f"所属故事弧无效：{arc_parent or '未填写'}。")
+            )
+        if not is_compact:
+            if not seq_parent or seq_parent not in sequence_ids:
+                issues.append(
+                    Issue(hierarchy_level, "invalid_parent", relative(path, root), f"所属剧情段无效：{seq_parent or '未填写'}。")
+                )
+        elif seq_parent and sequence_ids and seq_parent not in sequence_ids:
+            issues.append(
+                Issue(hierarchy_level, "invalid_parent", relative(path, root), f"所属剧情段无效：{seq_parent}。")
+            )
         number = re.search(r"第(\d+)章", path.stem)
         if number:
             key = number.group(1).lstrip("0") or "0"
             if key in chapter_numbers:
-                issues.append(Issue("error", "duplicate_chapter", relative(path, root), f"章节号与 {chapter_numbers[key]} 重复。"))
+                issues.append(
+                    Issue("error", "duplicate_chapter", relative(path, root), f"章节号与 {chapter_numbers[key]} 重复。")
+                )
             else:
                 chapter_numbers[key] = relative(path, root)
 
@@ -569,25 +780,29 @@ def validate(
     placeholder_count = 0
     for path in placeholder_files:
         text = read_text(path, issues, root)
-        matches = list(PLACEHOLDER_RE.finditer(text))
-        if not matches:
+        found_tokens: list[str] = []
+        for _, line in canonical_lines(text):
+            found_tokens.extend(m.group(0) for m in PLACEHOLDER_RE.finditer(line))
+        if not found_tokens:
             continue
-        placeholder_count += len(matches)
-        sample = ", ".join(sorted({m.group(0) for m in matches})[:3])
+        placeholder_count += len(found_tokens)
+        sample = ", ".join(sorted(set(found_tokens))[:3])
         issues.append(
             Issue(
                 "error" if strict else "warning",
                 "placeholder",
                 relative(path, root),
-                f"存在 {len(matches)} 个未决占位符：{sample}",
+                f"存在 {len(found_tokens)} 个未决占位符：{sample}",
             )
         )
 
     counts: dict[str, int | str] = {
         "scope": scope,
+        "mode": mode,
         "arc_files": len(arc_files),
         "sequence_files": len(sequence_files),
         "chapter_files": len(chapter_files),
+        "scene_files": len(scene_files),
         "unique_ids": len(seen),
         "placeholders": placeholder_count,
         "errors": sum(issue.level == "error" for issue in issues),
@@ -603,6 +818,12 @@ def main() -> int:
         "--scope",
         choices=("auto", "dna", "architecture", "arc", "sequence", "chapter"),
         default="auto",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "compact", "standard", "deep"),
+        default="auto",
+        help="Outline depth mode (auto detects compact/standard/deep from 大纲/工作状态.md)",
     )
     parser.add_argument(
         "--strict",
@@ -623,7 +844,8 @@ def main() -> int:
         parser.error(str(exc))
 
     scope = discover_scope(root) if args.scope == "auto" else args.scope
-    issues, counts = validate(root, scope, args.strict, args.generation_checks)
+    mode = detect_mode(root, args.mode)
+    issues, counts = validate(root, scope, args.strict, args.generation_checks, mode)
 
     if args.json:
         print(
@@ -635,7 +857,7 @@ def main() -> int:
         )
     else:
         print(f"root={root}")
-        print(f"scope={scope} strict={str(args.strict).lower()}")
+        print(f"scope={scope} mode={mode} strict={str(args.strict).lower()}")
         for issue in issues:
             print(f"[{issue.level.upper()}] {issue.code} {issue.path}: {issue.message}")
         print(

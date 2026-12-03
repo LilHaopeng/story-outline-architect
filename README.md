@@ -4,7 +4,7 @@
 
 **简体中文** | [English](README_EN.md)
 
-面向长中短篇小说的大纲架构 Agent Skill：从创作初衷与期待场面出发，用严谨因果与鲜活人物关系组织故事弧、剧情段、具象章纲与按需场景蓝图，并支持一键汇编为排版清晰的大纲 DOCX。当前版本 **v1.5.1**。
+面向长中短篇小说的大纲架构 Agent Skill：从创作初衷与期待场面出发，用严谨因果与鲜活人物关系组织故事弧、剧情段、具象章纲与按需场景蓝图，并支持一键汇编为排版清晰的大纲 DOCX。当前版本 **v1.8.0**。
 
 基本叙事单元：`目标 → 冲突 → 选择 → 代价 → 后果 → 新状态`。
 
@@ -76,6 +76,11 @@ Plan a mystery-thriller novel outline in English starting from L0 Story DNA thro
 ```
 
 ## 版本亮点
+
+### v1.8.0：人物深化、冲突轮换、可跳转书签目录 DOCX 与精简模式校验
+- 强化主角三级优先级、反派四原则、反工具人配角、四大冲突轮换、100 分深度量表及长篇阶段“错题本”复盘。
+- `validate_outline.py` 新增 `--mode compact|standard|deep`、`HIST/WLOOP` 跨层校验与呼吸章识别；`build_outline_docx.py` 新增 Word 真实书签与可点击超链接目录。
+- 全脚本补齐 UTF-8 输出兜底；保持独立使用无默认子 Agent/Swarm 调度束缚。
 
 ### v1.5.1：人物命名去 AI 味规范与书名/章名反剧透体制
 

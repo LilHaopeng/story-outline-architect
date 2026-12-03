@@ -128,7 +128,7 @@ class OutlineWorkflowTests(unittest.TestCase):
         return result, json.loads(result.stdout)
 
     def test_initializer_modes_preserve_existing_files(self) -> None:
-        for mode, expected_count in (("compact", 9), ("standard", 11), ("deep", 13)):
+        for mode, expected_count in (("compact", 8), ("standard", 11), ("deep", 13)):
             with self.subTest(mode=mode):
                 root = self.root / mode
                 existing = write_fixture(root, "大纲/00_故事DNA.md", "# 作者原稿\n\n保留原有内容和换行。\n")
@@ -201,8 +201,9 @@ class OutlineWorkflowTests(unittest.TestCase):
 
     def test_world_version_drift_is_still_rejected(self) -> None:
         self.complete_project()
-        write_fixture(self.root, "设定/世界观/世界观索引.md", "# 世界观\n\n- 当前版本：v1.0\n\nRULE-001：修缮材料需要采购。\n")
-        write_fixture(self.root, "设定/世界观/15_大纲接口.md", "# 大纲接口\n\n- 世界观版本：v1.0\n\n- RULE-001：修缮材料需要采购。\n- REG-001：旧书屋街区。\n- CHAR-001：书屋管理员。\n- LOOP-001：修缮补贴申领漏洞。\n")
+        write_fixture(self.root, "设定/世界观/世界观索引.md", "# 世界观\n\n- 当前版本：v1.0\n")
+        write_fixture(self.root, "设定/世界观/01_硬规则.md", "## RULE-001 修缮材料\n\n- REG-001：旧书屋街区。\n- CHAR-001：书屋管理员。\n- LOOP-001：修缮补贴申领漏洞。\n")
+        write_fixture(self.root, "设定/世界观/15_大纲接口.md", "# 大纲接口\n\n- 世界观版本：v1.0\n\n- RULE-001 / REG-001 / CHAR-001 / LOOP-001\n")
         write_fixture(self.root, "大纲/世界观引用.md", WORLD_REFERENCE)
         result, report = self.validate_json("--scope", "architecture", "--strict", "--generation-checks")
         self.assertEqual(result.returncode, 0, report)

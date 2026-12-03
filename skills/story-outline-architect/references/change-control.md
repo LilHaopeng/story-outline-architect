@@ -8,7 +8,7 @@
 
 | 锁定层级 | 覆盖内容 | 调整方式 |
 |---|---|---|
-| **World Interface Lock**（有世界观时） | 世界观来源、版本、接口、选用 `RULE/CON/SEED/REG/CHAR/WLOOP` 与禁用假设 | 世界观版本更新时执行兼容对账 |
+| **World Interface Lock**（有世界观时） | 世界观来源、版本、接口、选用 `RULE/INST/FAC/HIST/CON/SEED/REG/CHAR/WLOOP` 与禁用假设 | 世界观版本更新时执行兼容对账 |
 | **DNA Lock** | 核心故事、书级目标、类型承诺、终局问题，以及已确认的初衷与核心体验 | 重大调整前先确认取舍 |
 | **Architecture Lock** | 五轨总表、主要人物弧、核心关系张力、Arc 顺序与终局选择 | 通过 Change Request 评估影响后同步 |
 | **Rolling Horizon Lock** | 近期 5–10 章的 Sequence 与 Chapter 细纲 | 正文开写后近期冻结，中远期保持弹性 |
@@ -47,7 +47,7 @@
 | 信息与反转 | | | |
 | 伏笔与未闭环 | | | |
 | 时间/资源/世界规则 | | | |
-| 世界观版本与接口 | RULE / CON / SEED / WS / REG / CHAR / WLOOP | | 大纲/世界观引用.md；追踪/世界状态变化.md |
+| 世界观版本与接口 | RULE / INST / FAC / HIST / CON / SEED / WS / REG / CHAR / WLOOP | | 大纲/世界观引用.md；追踪/世界状态变化.md |
 | 已写正文 | | | |
 
 ### 方案对比

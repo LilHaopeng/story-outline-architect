@@ -4,6 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import sys
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 import re
 from pathlib import Path
 
@@ -74,6 +80,7 @@ def templates(title: str, mode: str, lang: str = "简体中文") -> dict[str, st
 - 书级主目标：[待确认]
 - 终局选择：[待确认]
 - 结构策略：[待确认]
+- 世界观入口：无
 
 ## 五轨总表
 
@@ -125,11 +132,6 @@ def templates(title: str, mode: str, lang: str = "简体中文") -> dict[str, st
 | Arc ID | 名称 | 章节范围 | 起始状态 | 结束状态 | 状态 |
 |---|---|---|---|---|---|
 """,
-        "大纲/剧情段/_索引.md": """# 剧情段索引
-
-| Sequence ID | 名称 | 所属 Arc | 章节范围 | 驱动问题 | 状态变化 | 状态 |
-|---|---|---|---|---|---|---|
-""",
         "追踪/大纲状态.md": """# 大纲状态
 
 | State ID | 所在节点 | 人物/身份 | 关系 | 资源/权力 | 信息 | 外部局势/规则 | 威胁 | 来源事件 |
@@ -147,13 +149,18 @@ def templates(title: str, mode: str, lang: str = "简体中文") -> dict[str, st
 """,
         "追踪/大纲变更.md": """# 大纲变更记录
 
-> 锁定内容的修改先登记 Change Request，再自上而下同步。
+> 锁定内容的修改先登记 Change Request，再自上而下同步。长篇每 10–20 万字复盘“错题本”亦可附记于此。
 """,
     }
 
     if mode in {"standard", "deep"}:
         base.update(
             {
+                "大纲/剧情段/_索引.md": """# 剧情段索引
+
+| Sequence ID | 名称 | 所属 Arc | 章节范围 | 驱动问题 | 状态变化 | 状态 |
+|---|---|---|---|---|---|---|
+""",
                 "追踪/伏笔.md": """# 伏笔追踪
 
 | ID | Setup | Reinforcement | Planned Payoff / Reframe | Deadline | 状态 | 相关节点 |
@@ -198,11 +205,11 @@ def extract_field(path: Path, label: str) -> str:
         return ""
     pattern = re.compile(rf"^\s*[-*]\s+{re.escape(label)}\s*[：:]\s*(.*?)\s*$")
     try:
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
             match = pattern.match(line)
             if match:
                 return match.group(1).strip()
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         return ""
     return ""
 
@@ -234,7 +241,10 @@ def world_input_templates(root: Path) -> dict[str, str]:
 - 锁定硬规则：[待确认]
 - 选用结构冲突：[待确认]
 - 选用剧情种子：[待确认]
-- 语言与日常肌理参考：见世界观接口文件（可选）
+- 选用历史债务（可选）：无
+- 选用规则漏洞（可选）：无
+- 选用地域与人物锚点（可选）：无
+- 语言与日常肌理参考（可选）：见世界观接口文件「语言与日常肌理切片」
 - 允许调整项：[待确认]
 - 禁止假设：[待确认]
 - 待确认：[待确认]
@@ -242,9 +252,9 @@ def world_input_templates(root: Path) -> dict[str, str]:
 """,
         "追踪/世界状态变化.md": """# 拟议世界状态变化
 
-> 本表是剧情计划，不代表当前世界正典。正文发生并核验后，才可交给世界观流程并入当前状态。
+> 本表记录大纲计划（`planned`），不代表当前世界正典；正文发生并核验为 `verified` 后，才可交由世界观流程并入正典。
 
-| Change ID | 触发节点 | 前置世界状态 | 人物选择 | 直接后果 | 二阶后果 | 受影响 RULE/FAC/CON | 传播时延 | 可逆性 | 落地状态 |
+| Change ID | 触发节点 | 前置世界状态 | 人物选择 | 直接后果 | 二阶后果 | 受影响 RULE/INST/FAC/HIST/CON | 传播时延 | 可逆性 | 落地状态（planned/verified） |
 |---|---|---|---|---|---|---|---|---|---|
 """,
     }
@@ -277,14 +287,19 @@ def main() -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
-    files = templates(args.title.strip() or "未命名小说", args.mode, args.lang.strip() or "简体中文")
+    files = templates(
+        args.title.strip() or "未命名小说",
+        args.mode,
+        args.lang.strip() or "简体中文",
+    )
     files.update(world_input_templates(root))
     directories = {
         root / "大纲" / "故事弧",
-        root / "大纲" / "剧情段",
         root / "大纲" / "版本",
         root / "追踪",
     }
+    if args.mode in {"standard", "deep"}:
+        directories.add(root / "大纲" / "剧情段")
     if args.mode == "deep":
         directories.add(root / "大纲" / "场景")
 

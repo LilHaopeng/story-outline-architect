@@ -4,11 +4,16 @@
 
 [简体中文](README.md) | **English**
 
-An agent skill for designing, auditing, revising, version-locking, and compiling fiction outlines—from initial creative spark and Story DNA down to multi-track Story Architecture, Arcs, Sequences, concrete Chapter Outlines, and on-demand Scene Blueprints. Current version: **v1.5.1**.
+An agent skill for designing, auditing, revising, version-locking, and compiling fiction outlines—from initial creative spark and Story DNA down to multi-track Story Architecture, Arcs, Sequences, concrete Chapter Outlines, and on-demand Scene Blueprints. Current version: **v1.8.0**.
 
 Core dramatic unit: `Goal → Conflict → Choice → Cost → Consequence → New State`.
 
 By default, the skill plans and writes in **Simplified Chinese (`简体中文`)**. You can explicitly ask to plan or write in **English**, **Traditional Chinese**, or any other language—and export formatted English or Chinese `.docx` compendiums via `--lang`.
+
+## What's New in v1.8.0
+- Added deep character craft (protagonist tiers, 4-rule antagonists, non-tool sidekicks), conflict rotation, 100-point deep rubric, and long-form stage error-log checkpoints.
+- Upgraded `validate_outline.py` (`--mode`, `HIST/WLOOP` checks, breathing chapters) and `build_outline_docx.py` (clickable Word bookmark TOC) plus cross-platform UTF-8 stdio guards.
+- Kept standalone usage clean with zero forced subagent/Swarm scheduling restrictions.
 
 ## Core Capabilities
 
